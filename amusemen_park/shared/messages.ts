@@ -16,6 +16,8 @@ export const CLIENT_MESSAGE = {
     TIME_SYNC: "time_sync",
     // 내 위치 전송 (응답 없음, 잘못된 이동이면 서버가 MOVE_CORRECTION 전송) — MovePayload
     MOVE: "move",
+    // 클릭 이동 경로 전송 (응답 없음) — 걷는 동안에는 MOVE 를 보내지 않고, 위치는 방 시각으로 계산 (shared/movePath.ts) — MovePathPayload
+    MOVE_PATH: "move_path",
     // [요청] 놀이기구 탑승 — RideBoardPayload → RideBoardResult
     RIDE_BOARD: "ride_board",
     // [요청] 놀이기구 하차 — (payload 없음) → RideLeaveResult
@@ -125,6 +127,35 @@ export interface MovePayload {
     rot_y: number;
     anim: PlayerAnim;
 }
+
+// MOVE_PATH — path: [x0, z0, x1, z1, ...] (첫 점 = 출발 위치, 마지막 점 = 목적지), speed: 월드 단위/초
+export interface MovePathPayload {
+    path: number[];
+    speed: number;
+}
+
+export const MOVE_PATH_RULE = {
+    // 경로 꺾임점 최대 개수 (출발 위치 포함) — 넘으면 클라이언트는 MOVE 로 걸음
+    MAX_POINTS: 64,
+} as const;
+
+// 관심 영역 — 거리 3구간: 가까움 = 매 패치(20Hz) 정확한 위치(x·z·rot_y, 차는 heading),
+//   중간 = MID_RATE 로 중간 위치(mid_*), 먼 것 = FAR_RATE 로 거친 위치(far_*)
+// 서버가 클라이언트별 StateView 에 구간별 태그로 넣음 → 그 구간이 아니면 해당 필드가 오지 않음
+export const AOI_RULE = {
+    // 이 거리(m) 안으로 들어오면 가까움
+    NEAR_RADIUS: 30,
+    // 이 거리(m) 안으로 들어오면 중간 (가까움이 아닐 때)
+    MID_RADIUS: 60,
+    // 각 반경보다 이만큼 더 멀어져야 바깥 구간으로 (경계에서 들락날락하며 깜빡이지 않게)
+    LEAVE_MARGIN: 6,
+    // 가까움 판정 주기 (Hz)
+    UPDATE_RATE: 4,
+    // 중간 위치(mid_*) 갱신 주기 (Hz) — 바뀐 경우에만 보냄
+    MID_RATE: 5,
+    // 먼 것의 거친 위치(far_*) 갱신 주기 (Hz) — 바뀐 경우에만 보냄 (테스트용으로 5초에 1회, 원래 1)
+    FAR_RATE: 0.2,
+} as const;
 
 // MOVE_CORRECTION
 export interface MoveCorrection {

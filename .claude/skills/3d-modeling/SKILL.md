@@ -55,9 +55,12 @@ description: 놀이동산 프로젝트의 3D 모델 제작 절차. 캐릭터 시
    - 시트 배치: 좌상=side_right, 우상=side_left, 좌하=front, 우하=back (캐릭터 기준 이름)
 2. **3D 생성**: Blender에서 같은 전역으로 두 스크립트를 순서대로 exec 한다.
    ```python
+   import os
    g = {"__name__": "__main__", "SRC": r"<분할 폴더>", "NAME": "<이름>", "GAME_GLB": r"<게임 GLB 경로>"}
-   exec(open(r"D:\work\study\playground_vibe\scripts\sheet_to_3d.py", encoding="utf-8").read(), g)
-   exec(open(r"D:\work\study\playground_vibe\scripts\sheet_to_3d_export.py", encoding="utf-8").read(), g)
+   scripts = os.path.join(r"<프로젝트 루트>", "scripts")   # 작업 디렉터리의 scripts 폴더 (Blender 의 현재 폴더는 프로젝트가 아님)
+   for name in ("sheet_to_3d.py", "sheet_to_3d_export.py"):
+       g["__file__"] = os.path.join(scripts, name)   # 스크립트가 자기 위치 기준으로 상대 경로를 풂
+       exec(open(g["__file__"], encoding="utf-8").read(), g)
    ```
    - `sheet_to_3d.py`: 실루엣 단면 로프팅 + 4방향 투영 텍스처, 팔 가림 마스크, 머리 볼록 껍질, 얼굴 투영 배율
    - `sheet_to_3d_export.py`: 베이크 → 약 1만 삼각형 → 부위 분리 리그 GLB

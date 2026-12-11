@@ -1,9 +1,11 @@
 // 클라이언트 메시지 송수신 헬퍼
 // - S→C: 항상 envelope 전체({ type, payload, ts })를 보낸다.
 // - C→S: 서버는 payload 만 읽는다. (클라이언트는 { payload: {...} } 만 보내도 된다)
+// - 본문은 Schema 바이트로 보낸다 (메시지 정의 shared/wireSpecs.ts, 송수신 net/wire.ts)
 
 import type { Client, Room } from "@colyseus/core";
 import * as log from "./log.js";
+import { sendWire } from "../../net/wire.js";
 import * as types from "./types.js";
 import type { Envelope, ErrorCode, ErrorPayload } from "./types.js";
 
@@ -18,7 +20,7 @@ function FormatTimestamp(date: Date): string {
 export function SendMessage<P>(room: Room, client: Client, type: string, payload: P): void {
     const envelope: Envelope<P> = { type, payload, ts: FormatTimestamp(new Date()) };
     log.LogServerMessage(room, client, type, payload);
-    client.send(type, envelope);
+    sendWire(room, client, type, envelope);
 }
 
 export function SendError(room: Room, client: Client, code: ErrorCode, message: string): void {

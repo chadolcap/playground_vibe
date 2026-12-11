@@ -109,7 +109,7 @@ def exportGame(rig, path):
         rig.matrix_world = saved_transform
     # 모든 동작에서 기본값 그대로인 채널(뼈 크기·이동 등)을 지워 용량 줄임 (glb_strip_anim.py)
     strip = {"__name__": "glb_strip_anim"}
-    script_dir = globals().get("SCRIPT_DIR", r"D:\work\study\playground_vibe\scripts")
+    script_dir = globals().get("SCRIPT_DIR") or os.path.dirname(os.path.abspath(__file__))
     exec(open(os.path.join(script_dir, "glb_strip_anim.py"), encoding="utf-8").read(), strip)
     strip["stripFile"](path)
     print("→", path, os.path.getsize(path) // 1024, "KB", "stride", rig.get("walk_stride"), rig.get("run_stride"))

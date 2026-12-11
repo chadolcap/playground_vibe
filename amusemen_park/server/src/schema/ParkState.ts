@@ -3,17 +3,34 @@
 import { schema, t, type SchemaType } from "@colyseus/schema";
 import { PLAYER_ANIM, SEAT_KIND } from "@shared";
 
+// 관심 영역 보기 태그 (rooms/interest.ts) — 구간마다 다른 태그로 넣어 그 구간 필드만 보이게
+export const VIEW_TAG = {
+    // 가까움: 정확한 위치 (매 패치)
+    NEAR: 1,
+    // 중간: 중간 위치 (AOI_RULE.MID_RATE)
+    MID: 2,
+} as const;
+
 // 플레이어 (새끼 오리)
 export const Player = schema({
     session_id: t.string(),
     name: t.string(),
     // 몸통 색 "#rrggbb" — 방 안에서 모두 다른 색
     color: t.string(),
-    x: t.float32(),
+    // x·z·rot_y 는 가까운 클라이언트에게만 매 패치 (view 태그 — 관심 영역 rooms/interest.ts, shared AOI_RULE)
+    x: t.float32().view(VIEW_TAG.NEAR),
     y: t.float32(),
-    z: t.float32(),
+    z: t.float32().view(VIEW_TAG.NEAR),
     // Y축 회전(라디안)
-    rot_y: t.float32(),
+    rot_y: t.float32().view(VIEW_TAG.NEAR),
+    // 중간 거리 클라이언트용 위치·방향 — 서버가 AOI_RULE.MID_RATE 로 x·z·rot_y 를 복사 (바뀐 경우에만)
+    mid_x: t.float32().view(VIEW_TAG.MID).default(0),
+    mid_z: t.float32().view(VIEW_TAG.MID).default(0),
+    mid_rot_y: t.float32().view(VIEW_TAG.MID).default(0),
+    // 먼 클라이언트용 거친 위치·방향 — 서버가 AOI_RULE.FAR_RATE 로 x·z·rot_y 를 복사 (바뀐 경우에만)
+    far_x: t.float32().default(0),
+    far_z: t.float32().default(0),
+    far_rot_y: t.float32().default(0),
     // idle / walk / sit
     anim: t.string().default(PLAYER_ANIM.IDLE),
     // 탑승 중인 기구 ID (탑승 안 함 = "")
@@ -30,6 +47,13 @@ export const Player = schema({
     snack_until: t.float64().default(0),
     // 쓰고 있는 머리띠 ID (shared/headband.ts, 없음 = "")
     headband: t.string().default(""),
+    // 클릭 이동 경로 [x0, z0, x1, z1, ...] (걷는 중이 아니면 빈 배열) — 걷는 중의 위치는 shared/movePath.ts samplePath 로 계산
+    // 경로가 있는 동안 x·z 는 출발 위치 (도착·중단하면 그 자리로 갱신하고 경로를 비움)
+    path: t.array("float32"),
+    // 경로를 걷는 빠르기 (월드 단위/초)
+    path_speed: t.float32().default(0),
+    // 경로를 출발한 방 시각(ms)
+    path_start: t.float64().default(0),
 }, "Player");
 export type Player = SchemaType<typeof Player>;
 
@@ -61,10 +85,17 @@ export type Npc = SchemaType<typeof Npc>;
 
 // CRAZY BUMP 한 대 (서버 물리 결과) — 좌표는 CRAZY BUMP 기구 로컬 좌표, 배열 순서 = 좌석 번호
 export const CrazyBumpCar = schema({
-    x: t.float32(),
-    z: t.float32(),
+    // x·z·heading 은 경기장 가까이 있거나 탄 클라이언트에게만 매 패치 (view 태그), 중간 거리는 mid_*, 나머지는 far_* (거친 위치)
+    x: t.float32().view(VIEW_TAG.NEAR),
+    z: t.float32().view(VIEW_TAG.NEAR),
     // 정면 방향 (라디안, 0 = +z)
-    heading: t.float32(),
+    heading: t.float32().view(VIEW_TAG.NEAR),
+    mid_x: t.float32().view(VIEW_TAG.MID).default(0),
+    mid_z: t.float32().view(VIEW_TAG.MID).default(0),
+    mid_heading: t.float32().view(VIEW_TAG.MID).default(0),
+    far_x: t.float32().default(0),
+    far_z: t.float32().default(0),
+    far_heading: t.float32().default(0),
 }, "CrazyBumpCar");
 export type CrazyBumpCar = SchemaType<typeof CrazyBumpCar>;
 

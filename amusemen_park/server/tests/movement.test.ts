@@ -1,8 +1,10 @@
 // 이동 검증 테스트 (이동 예산 방식)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MAP_EDGE_MARGIN, MAP_HALF, MOVE_RULE } from "@shared";
-import { checkMove, createBaseline, parseMovePayload, type MoveBaseline } from "../src/logic/movement";
+import { MAP_EDGE_MARGIN, MAP_HALF, MOVE_PATH_RULE, MOVE_RULE, samplePath } from "@shared";
+import { checkMove, createBaseline, parseMovePathPayload, parseMovePayload, type MoveBaseline } from "../src/logic/movement";
+import { PlayerMovement } from "../src/rooms/playerMovement";
+import { Player } from "../src/schema/ParkState";
 
 const allowed_speed = MOVE_RULE.RUN_SPEED * MOVE_RULE.SPEED_TOLERANCE;
 
@@ -91,4 +93,55 @@ test("캐릭터 동작 메뉴의 동작(바닥 앉기·인사·점프·먹기)�
     for (const anim of ["sit_ground", "wave", "jump", "eat"]) {
         assert.equal(parseMovePayload(move(0, 0, { anim }))?.anim, anim);
     }
+});
+
+// ── 클릭 이동 경로 (MOVE_PATH) ───────────────────────────────
+test("경로 위치: 출발·중간·꺾임 뒤·도착", () => {
+    const path = [0, 0, 0, 4, 3, 4];
+    assert.deepEqual(samplePath(path, 2, 0), { x: 0, z: 0, heading: 0, done: false });
+    assert.equal(samplePath(path, 2, 1).z, 2);
+    const after_corner = samplePath(path, 2, 2.5);
+    assert.equal(after_corner.z, 4);
+    assert.ok(Math.abs(after_corner.x - 1) < 1e-9);
+    assert.ok(Math.abs(after_corner.heading - Math.PI / 2) < 1e-9);
+    assert.deepEqual(samplePath(path, 2, 10), { x: 3, z: 4, heading: Math.PI / 2, done: true });
+});
+
+test("경로 위치: 길이 0 구간은 건너뜀", () => {
+    assert.deepEqual(samplePath([1, 1, 1, 1, 1, 3], 1, 1), { x: 1, z: 2, heading: 0, done: false });
+});
+
+test("경로 검증: 꺾임점 수·맵 밖·빠르기", () => {
+    assert.notEqual(parseMovePathPayload({ path: [0, 0, 1, 1], speed: MOVE_RULE.MAX_SPEED }), null);
+    assert.equal(parseMovePathPayload({ path: [0, 0, 1], speed: 1 }), null);
+    assert.equal(parseMovePathPayload({ path: [0, 0], speed: 1 }), null);
+    assert.equal(parseMovePathPayload({ path: [0, 0, MAP_HALF + 5, 0], speed: 1 }), null);
+    assert.equal(parseMovePathPayload({ path: [0, 0, 1, 1], speed: MOVE_RULE.RUN_SPEED + 0.1 }), null);
+    assert.equal(parseMovePathPayload({ path: [0, 0, 1, 1], speed: 0 }), null);
+    assert.equal(parseMovePathPayload({ path: new Array((MOVE_PATH_RULE.MAX_POINTS + 1) * 2).fill(0), speed: 1 }), null);
+});
+
+test("경로 걷기: 걷는 중 위치는 계산만 하고, 도착 MOVE 로 확정", () => {
+    let room_ms = 0;
+    const movement = new PlayerMovement(() => room_ms, () => room_ms);
+    const player = new Player({ session_id: "a", name: "a", color: "#000000", x: 0, y: 0, z: 0, rot_y: 0 });
+    movement.reset("a", 0, 0);
+    assert.equal(movement.applyPath(player, { path: [0, 0, 0, 10], speed: 2 }), null);
+    assert.equal(player.path.length, 4);
+    room_ms = 2000;
+    // 걷는 중: 상태(x·z)는 출발 위치 그대로, 거리 판정용 위치는 계산값
+    assert.equal(player.z, 0);
+    assert.equal(movement.positionOf(player).z, 4);
+    room_ms = 5000;
+    assert.equal(movement.applyMove(player, move(0, 10)), null);
+    assert.equal(player.z, 10);
+    assert.equal(player.path.length, 0);
+});
+
+test("경로 걷기: 출발 위치가 순간이동이면 거부", () => {
+    const movement = new PlayerMovement(() => 0, () => 0);
+    const player = new Player({ session_id: "a", name: "a", color: "#000000", x: 0, y: 0, z: 0, rot_y: 0 });
+    movement.reset("a", 0, 0);
+    assert.deepEqual(movement.applyPath(player, { path: [30, 0, 30, 10], speed: 2 }), { x: 0, z: 0 });
+    assert.equal(player.path.length, 0);
 });

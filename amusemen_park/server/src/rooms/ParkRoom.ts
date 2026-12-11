@@ -54,10 +54,12 @@ import {
 } from "@shared";
 import { getNpcReply } from "../data/npcDialogs";
 import { hueToHex, pickHue } from "../logic/colors";
-import { checkMove, createBaseline, type MoveBaseline } from "../logic/movement";
 import { Npc, ParkState, Player, Ride, Seat } from "../schema/ParkState";
 import { CrazyBumpArena } from "./crazyBumpArena";
+import { PlayerMovement } from "./playerMovement";
+import { InterestManager } from "./interest";
 import * as gamePresence from "../game/common/gamePresence";
+import { broadcastWire, onWireMessage, sendWire } from "../net/wire";
 
 // 입장 거부·요청 실패 시 오류 번호 (메시지에는 ERROR_CODE 문자열을 담음)
 const JOIN_REJECT_CODE = 4100;
@@ -128,8 +130,14 @@ export class ParkRoom extends Room<{ state: ParkState }> {
     private name_keys = new Map<string, string>();
     // session_id → 배정한 hue (색 중복 방지)
     private player_hues = new Map<string, number>();
-    // session_id → 마지막으로 인정한 이동 (속도 검증 기준)
-    private move_baselines = new Map<string, MoveBaseline>();
+    // session_id → 마지막으로 인정한 이동 (속도 검증 기준) — 위치 전송·클릭 이동 경로 검사 (playerMovement.ts)
+    private movement = new PlayerMovement(() => this.clock.currentTime, () => this.roomTime());
+    // 관심 영역 — 가까운 플레이어·CRAZY BUMP 만 정확한 위치를 매 패치로 (interest.ts)
+    private interest = new InterestManager({
+        players: this.state.players,
+        cars: this.state.crazy_bump_cars,
+        positionOf: (player) => this.movement.positionOf(player),
+    });
     // session_id → 마지막으로 채팅한 시각 (ms, 도배 방지)
     private last_chat_at = new Map<string, number>();
     // CRAZY BUMP 경기장 (서버 물리)
@@ -148,7 +156,7 @@ export class ParkRoom extends Room<{ state: ParkState }> {
         this.crazy_bump_arena = new CrazyBumpArena(
             this.state.crazy_bump_cars,
             RIDES.crazy_bump.seat_count,
-            (hit) => this.broadcast(SERVER_MESSAGE.CRAZY_BUMP_HIT, hit),
+            (hit) => broadcastWire(this, SERVER_MESSAGE.CRAZY_BUMP_HIT, hit),
         );
         this.setSimulationInterval((delta_ms) => {
             const seats = this.state.rides.get(RIDE_ID.CRAZY_BUMP)?.seats;
@@ -156,22 +164,24 @@ export class ParkRoom extends Room<{ state: ParkState }> {
                 this.crazy_bump_arena?.step(delta_ms / 1000, [...seats], this.clock.currentTime / 1000);
             }
         }, 1000 / CRAZY_BUMP.SIMULATION_RATE);
-        this.onMessage(CLIENT_MESSAGE.CRAZY_BUMP_INPUT, (client, payload: unknown) => this.handleCrazyBumpInput(client, payload));
+        this.interest.start(this.clock);
+        onWireMessage(this, CLIENT_MESSAGE.CRAZY_BUMP_INPUT, (client, payload: unknown) => this.handleCrazyBumpInput(client, payload));
 
-        this.onMessage(CLIENT_MESSAGE.ROOM_INFO, (): RoomInfo => ({
+        onWireMessage(this, CLIENT_MESSAGE.ROOM_INFO, (): RoomInfo => ({
             room_no: this.room_no,
             player_count: this.clients.length,
             max_players: this.maxClients,
         }));
-        this.onMessage(CLIENT_MESSAGE.TIME_SYNC, (): TimeSyncResult => ({ room_time: this.roomTime() }));
-        this.onMessage(CLIENT_MESSAGE.MOVE, (client, payload: unknown) => this.handleMove(client, payload));
-        this.onMessage(CLIENT_MESSAGE.RIDE_BOARD, (client, payload: unknown) => this.handleRideBoard(client, payload));
-        this.onMessage(CLIENT_MESSAGE.RIDE_LEAVE, (client) => this.handleRideLeave(client));
-        this.onMessage(CLIENT_MESSAGE.NPC_TALK, (client, payload: unknown) => this.handleNpcTalk(client, payload));
-        this.onMessage(CLIENT_MESSAGE.COTTON_CANDY_TAKE, (client) => this.handleCottonCandyTake(client));
-        this.onMessage(CLIENT_MESSAGE.CHURROS_TAKE, (client) => this.handleChurrosTake(client));
-        this.onMessage(CLIENT_MESSAGE.HEADBAND_SELECT, (client, payload: unknown) => this.handleHeadbandSelect(client, payload));
-        this.onMessage(CLIENT_MESSAGE.CHAT, (client, payload: unknown) => this.handleChat(client, payload));
+        onWireMessage(this, CLIENT_MESSAGE.TIME_SYNC, (): TimeSyncResult => ({ room_time: this.roomTime() }));
+        onWireMessage(this, CLIENT_MESSAGE.MOVE, (client, payload: unknown) => this.handleMove(client, payload));
+        onWireMessage(this, CLIENT_MESSAGE.MOVE_PATH, (client, payload: unknown) => this.handleMove(client, payload, true));
+        onWireMessage(this, CLIENT_MESSAGE.RIDE_BOARD, (client, payload: unknown) => this.handleRideBoard(client, payload));
+        onWireMessage(this, CLIENT_MESSAGE.RIDE_LEAVE, (client) => this.handleRideLeave(client));
+        onWireMessage(this, CLIENT_MESSAGE.NPC_TALK, (client, payload: unknown) => this.handleNpcTalk(client, payload));
+        onWireMessage(this, CLIENT_MESSAGE.COTTON_CANDY_TAKE, (client) => this.handleCottonCandyTake(client));
+        onWireMessage(this, CLIENT_MESSAGE.CHURROS_TAKE, (client) => this.handleChurrosTake(client));
+        onWireMessage(this, CLIENT_MESSAGE.HEADBAND_SELECT, (client, payload: unknown) => this.handleHeadbandSelect(client, payload));
+        onWireMessage(this, CLIENT_MESSAGE.CHAT, (client, payload: unknown) => this.handleChat(client, payload));
 
         // 게임장 게임별 인원 — 게임방 입장·퇴장 때마다 상태에 반영 (게임기 이름표)
         this.applyGameCounts(gamePresence.GetGameCounts());
@@ -204,7 +214,7 @@ export class ParkRoom extends Room<{ state: ParkState }> {
         this.player_hues.set(client.sessionId, hue);
 
         const spawn = scatterAround(SPAWN_POINT, SPAWN_RADIUS);
-        this.state.players.set(client.sessionId, new Player({
+        const player = new Player({
             session_id: client.sessionId,
             name,
             color: hueToHex(hue),
@@ -213,8 +223,10 @@ export class ParkRoom extends Room<{ state: ParkState }> {
             z: spawn.z,
             // 입구에서 공원 안쪽(-z 방향)을 바라봄
             rot_y: Math.PI,
-        }));
-        this.resetBaseline(client.sessionId, spawn.x, spawn.z);
+        });
+        this.state.players.set(client.sessionId, player);
+        this.interest.join(client, player);
+        this.movement.reset(client.sessionId, spawn.x, spawn.z);
         console.log(`[ParkRoom] ${this.room_no}번 방 입장 "${name}" (${this.clients.length}/${this.maxClients})`);
     }
 
@@ -231,7 +243,8 @@ export class ParkRoom extends Room<{ state: ParkState }> {
         const player = this.state.players.get(client.sessionId);
         if (player !== undefined) {
             player.connected = true;
-            this.resetBaseline(client.sessionId, player.x, player.z);
+            this.movement.reset(client.sessionId, player.x, player.z);
+            this.interest.join(client, player);
         }
         console.log(`[ParkRoom] ${this.room_no}번 방 재접속 ${client.sessionId}`);
     }
@@ -245,7 +258,8 @@ export class ParkRoom extends Room<{ state: ParkState }> {
         this.state.players.delete(client.sessionId);
         this.name_keys.delete(client.sessionId);
         this.player_hues.delete(client.sessionId);
-        this.move_baselines.delete(client.sessionId);
+        this.movement.remove(client.sessionId);
+        this.interest.leave(client.sessionId);
         this.last_chat_at.delete(client.sessionId);
         console.log(`[ParkRoom] ${this.room_no}번 방 퇴장 ${client.sessionId}`);
     }
@@ -293,25 +307,18 @@ export class ParkRoom extends Room<{ state: ParkState }> {
         }
     }
 
-    private handleMove(client: Client, payload: unknown): void {
+    // is_path: 클릭 이동 경로(MOVE_PATH), 아니면 위치 전송(MOVE)
+    private handleMove(client: Client, payload: unknown, is_path = false): void {
         const player = this.state.players.get(client.sessionId);
-        const baseline = this.move_baselines.get(client.sessionId);
         // 탑승 중에는 위치가 좌석에 고정되므로 이동 무시
-        if (player === undefined || baseline === undefined || player.ride_id !== "") {
+        if (player === undefined || player.ride_id !== "") {
             return;
         }
-        const result = checkMove(baseline, payload, this.clock.currentTime);
-        this.move_baselines.set(client.sessionId, result.baseline);
-        if (!result.ok) {
+        const correction = is_path ? this.movement.applyPath(player, payload) : this.movement.applyMove(player, payload);
+        if (correction !== null) {
             // 서버가 인정한 마지막 위치로 되돌리도록 알림
-            const correction: MoveCorrection = { x: player.x, z: player.z };
-            client.send(SERVER_MESSAGE.MOVE_CORRECTION, correction);
-            return;
+            sendWire(this, client, SERVER_MESSAGE.MOVE_CORRECTION, correction);
         }
-        player.x = result.payload.x;
-        player.z = result.payload.z;
-        player.rot_y = result.payload.rot_y;
-        player.anim = result.payload.anim;
     }
 
     private handleRideBoard(client: Client, payload: unknown): RideBoardResult {
@@ -331,6 +338,7 @@ export class ParkRoom extends Room<{ state: ParkState }> {
         if (ride === undefined || seat_index < 0) {
             rejectRequest(ERROR_CODE.RIDE_FULL);
         }
+        this.movement.settle(player);
         ride.seats[seat_index].kind = SEAT_KIND.PLAYER;
         ride.seats[seat_index].occupant_id = client.sessionId;
         player.ride_id = ride_id;
@@ -350,7 +358,7 @@ export class ParkRoom extends Room<{ state: ParkState }> {
         player.x = exit.x;
         player.z = exit.z;
         player.anim = PLAYER_ANIM.IDLE;
-        this.resetBaseline(client.sessionId, exit.x, exit.z);
+        this.movement.reset(client.sessionId, exit.x, exit.z);
         return { x: exit.x, z: exit.z };
     }
 
@@ -387,7 +395,7 @@ export class ParkRoom extends Room<{ state: ParkState }> {
     // 간식 주기 공통 검사: 걸어서 그 수레 창구 앞 → 들고 있던 간식을 다 먹었는지
     private giveSnack(client: Client, cart: SnackCart, kind: string, color: string, seconds: number): Player {
         const player = this.getPlayerOrReject(client);
-        if (player.ride_id !== "" || !isNearCart(player.x, player.z, 0, cart)) {
+        if (player.ride_id !== "" || !isNearCart(this.movement.positionOf(player).x, this.movement.positionOf(player).z, 0, cart)) {
             rejectRequest(ERROR_CODE.CART_TOO_FAR);
         }
         const now = this.roomTime();
@@ -405,7 +413,7 @@ export class ParkRoom extends Room<{ state: ParkState }> {
         const player = this.getPlayerOrReject(client);
         const requested = (payload as { headband_id?: unknown } | null)?.headband_id;
         const headband_id = requested === HEADBAND_NONE ? HEADBAND_NONE : isHeadbandId(requested) ? requested : rejectRequest(ERROR_CODE.UNKNOWN_HEADBAND);
-        if (player.ride_id !== "" || !isNearShop(player.x, player.z)) {
+        if (player.ride_id !== "" || !isNearShop(this.movement.positionOf(player).x, this.movement.positionOf(player).z)) {
             rejectRequest(ERROR_CODE.SHOP_TOO_FAR);
         }
         player.headband = headband_id;
@@ -426,7 +434,7 @@ export class ParkRoom extends Room<{ state: ParkState }> {
         }
         this.last_chat_at.set(client.sessionId, now);
         const say: ChatSay = { session_id: client.sessionId, text };
-        this.broadcast(SERVER_MESSAGE.CHAT_SAY, say, { except: client });
+        broadcastWire(this, SERVER_MESSAGE.CHAT_SAY, say, { except: client });
         return { text };
     }
 
@@ -458,7 +466,8 @@ export class ParkRoom extends Room<{ state: ParkState }> {
 
     // 입구 게이트 근처 또는 기구 영역 가까이 (클라이언트 버튼 표시와 같은 규칙 — shared/rides.ts)
     private isNearRideGate(player: Player, ride_id: RideId): boolean {
-        return isNearRide(RIDES[ride_id], player.x, player.z);
+        const position = this.movement.positionOf(player);
+        return isNearRide(RIDES[ride_id], position.x, position.z);
     }
 
     // 플레이어가 앉아 있던 좌석을 비우고 탑승 정보 초기화
@@ -474,10 +483,6 @@ export class ParkRoom extends Room<{ state: ParkState }> {
         }
         player.ride_id = "";
         player.seat_index = -1;
-    }
-
-    private resetBaseline(session_id: string, x: number, z: number): void {
-        this.move_baselines.set(session_id, createBaseline(x, z, this.clock.currentTime));
     }
 
     private isNameTaken(name: string): boolean {

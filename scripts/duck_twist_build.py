@@ -4,14 +4,17 @@
 #   (게임 코드는 두 빈 객체의 위치를 0 으로 되돌려 arm_pivot·wheel 그룹에 붙임)
 # 재질 이름 규칙: toon_<rrggbb> 툰 단색, glow_<rrggbb> 빛나는 단색. 도형 함수는 duck_voyage_build.py 의 것을 불러와 씀
 # 생성한 별 장식(메시 twist_star, 중심 원점·게임 +z 를 바라봄)이 있으면 균형추 앞뒤에 붙임
-# 사용: exec(open(r"...\scripts\duck_twist_build.py", encoding="utf-8").read(), {"__name__": "__main__"})
+# 사용: p = r"...\scripts\duck_twist_build.py"; exec(open(p, encoding="utf-8").read(), {"__name__": "__main__", "__file__": p})
 import math
 import os
 
 import bpy
 
-_helpers = {"__name__": "duck_voyage_helpers"}
-exec(open(os.path.join(r"D:\work\study\playground_vibe\scripts", "duck_voyage_build.py"), encoding="utf-8").read(), _helpers)
+# 이 파일이 있는 폴더 (exec 로 부를 때 전역에 "__file__" 을 넘겨야 함, blender --python 실행은 자동)
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+_helpers_path = os.path.join(SCRIPT_DIR, "duck_voyage_build.py")
+_helpers = {"__name__": "duck_voyage_helpers", "__file__": _helpers_path}
+exec(open(_helpers_path, encoding="utf-8").read(), _helpers)
 B = _helpers["B"]
 finish = _helpers["finish"]
 addBox = _helpers["addBox"]

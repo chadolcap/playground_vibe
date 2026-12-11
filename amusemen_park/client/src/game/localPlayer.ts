@@ -3,7 +3,7 @@
 //   칸 지도(navGrid)로 기구·수레·바위를 돌아가는 길을 찾아 따라감, 목적지가 기구 위면 내 쪽 가장 가까운 기구 앞까지
 //   그래도 오래 가까워지지 못하면 취소
 import * as THREE from "three";
-import { MAP_EDGE_MARGIN, MAP_HALF, MOVE_RULE, PLAYER_ANIM, type PlayerAnim } from "@shared";
+import { MAP_EDGE_MARGIN, MAP_HALF, MOVE_PATH_RULE, MOVE_RULE, PLAYER_ANIM, type PlayerAnim } from "@shared";
 import { EMOTE_SECONDS } from "../character/duckAnimation";
 import type { DuckAvatar } from "../character/duckAvatar";
 import type { MoveInput } from "../controls/keyboardInput";
@@ -22,6 +22,15 @@ const STUCK_PROGRESS = 0.3;
 const BLOCKED_RATIO = 0.25;
 const BLOCKED_SECONDS = 0.15;
 
+// 클릭 이동 경로 — 서버에 한 번 보내면 걷는 동안 위치 전송이 없음 (positionSender)
+export interface PathPlan {
+    // 새 경로마다 바뀌는 번호 (같은 경로를 두 번 보내지 않게)
+    id: number;
+    // [x0, z0, x1, z1, ...] (첫 점 = 출발 위치)
+    points: number[];
+    speed: number;
+}
+
 export interface LocalPlayer {
     readonly avatar: DuckAvatar;
     // 탑승 중이면 조작을 막음 (7단계에서 사용)
@@ -30,6 +39,8 @@ export interface LocalPlayer {
     readonly destination: { x: number; z: number } | null;
     // run: 달려서 감 (PC 두 번 클릭)
     setDestination(x: number, z: number, run?: boolean): void;
+    // 자동 걷기 중인 경로 (걷는 중이 아니거나 꺾임점이 너무 많으면 null — 그때는 위치를 계속 전송)
+    readonly path_plan: PathPlan | null;
     clearDestination(): void;
     // 캐릭터 동작 메뉴에서 고른 동작 (없으면 null) — 움직이거나 탑승하면 취소
     readonly emote: PlayerAnim | null;
@@ -75,6 +86,8 @@ export function createLocalPlayer(
     // 자동 걷기 경로 꺾임점 (마지막 = 목적지)과 지금 향하는 꺾임점 번호
     let path: { x: number; z: number }[] = [];
     let path_index = 0;
+    let path_plan: PathPlan | null = null;
+    let path_plan_id = 0;
     const to_destination = new THREE.Vector3();
     // 자동 걷기 막힘 판정: 지금까지 가장 가까웠던 남은 거리와, 그 뒤로 더 가까워지지 못한 시간
     let best_remaining = Infinity;
@@ -100,11 +113,20 @@ export function createLocalPlayer(
             path = nav?.findPath(root.x, root.z, destination.x, destination.z) ?? [destination];
             path_index = 0;
             destination_run = run;
+            path_plan_id += 1;
+            path_plan = path.length + 1 > MOVE_PATH_RULE.MAX_POINTS ? null : {
+                id: path_plan_id,
+                points: [root.x, root.z, ...path.flatMap((point) => [point.x, point.z])],
+                speed: run ? MOVE_RULE.RUN_SPEED : MOVE_RULE.MAX_SPEED,
+            };
             best_remaining = Infinity;
             stuck_time = 0;
         },
         clearDestination() {
             destination = null;
+        },
+        get path_plan() {
+            return destination === null ? null : path_plan;
         },
         get emote() {
             return emote;

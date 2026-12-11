@@ -2,7 +2,7 @@
 // 이동 예산(토큰 버킷) 방식: 시간이 지나면 "이동 가능 거리"가 쌓이고, 이동할 때마다 그만큼 차감
 // → 네트워크에서 패킷이 몰려 도착해도(짧은 간격) 앞서 쌓인 예산으로 통과하고,
 //   순간이동처럼 쌓인 예산보다 먼 이동만 거부된다
-import { MOVE_RULE, PLAYER_ANIM, isInsideMap, type MovePayload, type PlayerAnim } from "@shared";
+import { MOVE_PATH_RULE, MOVE_RULE, PLAYER_ANIM, isInsideMap, type MovePathPayload, type MovePayload, type PlayerAnim } from "@shared";
 
 // 예산 최대치 = 이 시간(초) 동안 허용 속도로 갈 수 있는 거리 (오래 멈췄다가 순간이동하는 것 방지)
 const MAX_BUDGET_SECONDS = 1;
@@ -61,6 +61,26 @@ export function parseMovePayload(raw_payload: unknown): MovePayload | null {
         return null;
     }
     return { x, z, rot_y, anim: anim as PlayerAnim };
+}
+
+// 클릭 이동 경로 payload 검증 — 꺾임점 2~MAX_POINTS 개, 모두 맵 안, 빠르기는 0 초과 ~ 달리기 속도
+export function parseMovePathPayload(raw_payload: unknown): MovePathPayload | null {
+    if (typeof raw_payload !== "object" || raw_payload === null) {
+        return null;
+    }
+    const { path, speed } = raw_payload as Record<string, unknown>;
+    if (!Array.isArray(path) || path.length < 4 || path.length % 2 !== 0 || path.length > MOVE_PATH_RULE.MAX_POINTS * 2) {
+        return null;
+    }
+    if (!isFiniteNumber(speed) || speed <= 0 || speed > MOVE_RULE.RUN_SPEED) {
+        return null;
+    }
+    for (let index = 0; index < path.length; index += 2) {
+        if (!isFiniteNumber(path[index]) || !isFiniteNumber(path[index + 1]) || !isInsideMap(path[index], path[index + 1])) {
+            return null;
+        }
+    }
+    return { path: path as number[], speed };
 }
 
 // 직전 인정 위치에서 이번 위치까지 이동이 가능한지 검사

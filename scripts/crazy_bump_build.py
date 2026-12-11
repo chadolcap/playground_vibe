@@ -3,13 +3,16 @@
 # 좌표: 게임 코드 (x, y, z) → Blender (x, −z, y)
 # 재질 이름 규칙 (게임 코드가 읽어 툰 재질로 바꿈): toon_<rrggbb> 툰 단색, glow_<rrggbb> 빛나는 단색, glass_<rrggbb> 반투명 단색
 # 도형 함수(addBox·addCylinder·addSphere·addBeam·addTube·joinChildren)는 duck_voyage_build.py 의 것을 불러와 씀
-# 사용: exec(open(r"...\scripts\crazy_bump_build.py", encoding="utf-8").read(), {"__name__": "__main__"})
+# 사용: p = r"...\scripts\crazy_bump_build.py"; exec(open(p, encoding="utf-8").read(), {"__name__": "__main__", "__file__": p})
 import os
 
 import bpy
 
-_helpers = {"__name__": "duck_voyage_helpers"}
-exec(open(os.path.join(r"D:\work\study\playground_vibe\scripts", "duck_voyage_build.py"), encoding="utf-8").read(), _helpers)
+# 이 파일이 있는 폴더 (exec 로 부를 때 전역에 "__file__" 을 넘겨야 함, blender --python 실행은 자동)
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+_helpers_path = os.path.join(SCRIPT_DIR, "duck_voyage_build.py")
+_helpers = {"__name__": "duck_voyage_helpers", "__file__": _helpers_path}
+exec(open(_helpers_path, encoding="utf-8").read(), _helpers)
 B = _helpers["B"]
 getMaterial = _helpers["getMaterial"]
 finish = _helpers["finish"]

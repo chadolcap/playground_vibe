@@ -3,6 +3,7 @@
 
 import type { Client, Room } from "@colyseus/core";
 import * as types from "./types.js";
+import { onWireMessage } from "../../net/wire.js";
 
 const RESET = "\x1b[0m";
 const CYAN = "\x1b[36m"; // 접속
@@ -49,9 +50,9 @@ export function LogServerMessage(room: Room, client: Client, type: string, paylo
     console.log(`${MAGENTA}[S→C]${RESET} ${RoomTag(room)} sessionId=${client.sessionId} type=${type} payload=${StringifyPayload(payload)}`);
 }
 
-// room.onMessage 등록 + envelope 에서 payload 꺼내기 + C→S 로그를 한 번에
+// Schema 메시지 등록(net/wire.ts) + envelope 에서 payload 꺼내기 + C→S 로그를 한 번에
 export function RegisterLoggedMessage<T = unknown>(room: Room, type: string, handler: (client: Client, message: T) => unknown): void {
-    room.onMessage(type, (client: Client, message: unknown) => {
+    onWireMessage(room, type, (client: Client, message: unknown) => {
         const payload = types.ReadPayload(message) as T;
         LogClientMessage(room, client, type, payload);
         return handler(client, payload);

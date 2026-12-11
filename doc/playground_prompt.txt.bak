@@ -236,6 +236,10 @@ d:\work\study\playground_vibe\image\제작\4포즈\sheet_split\man_2\
 d:\work\study\playground_vibe\image\제작\4포즈\sheet_split\woman_1\
 d:\work\study\playground_vibe\image\제작\4포즈\sheet_split\woman_2\
 
+https://www.blender.org/ : 3d 프로그램 (무료)
+
+https://www.tripo3d.ai/ko : ai 모델링 구현
+
 
 # 무료 에셋
 https://blog.naver.com/dreamkcau/224488514424
@@ -256,3 +260,16 @@ https://assetstore.unity.com/packages/3d/characters/stylized-toon-character-avat
 
 동물
 https://assetstore.unity.com/packages/3d/characters/creatures/monsters-forest-pack-2-251936
+
+
+
+
+
+
+=======================================================================
+#통신 줄이기
+-서버와 클라간의 통신방식이 Colyseus의 Schema 직렬화 프로토콜로 바이너리화를 을 사용하고 있는가?
+-Colyseus Schema 기반 상태 동기화가 필요한 부분을 찾아 적용
+-클릭 이동시 : 이동좌표를 계속 보내기 보다는 '이동시작(시작-> 경유지점 -> 목적지), 속도'를 보내고, '멈추거나 방향이 바뀔때만' 보내는 방법
+-사용자 입장에서 내 시야기준으로 거리에 따라 먼거리의 사람은 이동 빈도수를 줄이는 방법 추천
+

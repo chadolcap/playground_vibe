@@ -7,8 +7,12 @@
 # - 통신 규칙 상수(이동 속도·방 정원·메시지 제한·재접속 유예·CRAZY BUMP 물리 등)가 그 값을 설명하는 셀에 적혀 있는지
 # - 클라이언트가 보여 주는 오류 문구가 '오류 코드' 시트 표시 문구와 같은지
 # - 게임장: server/src/game/common/types.ts 의 MessageType 과 shared/arcade.ts 의 게임방 이름이 'game' 시트에 모두 있는지
+# - Schema 직렬화: shared/wireSpecs.ts 의 방·방향·type 이 문서에 있고, 그 필드(안쪽 필드 포함)가 해당 행 payload 칸에 모두 있는지
+#   (wireSpecs.ts 는 server 의 tsx 로 읽음 — server 에서 npm install 이 되어 있어야 함)
 # 사용법: PYTHONIOENCODING=utf-8 python amusemen_park/scripts/check_protocol_doc.py   (불일치가 있으면 종료 코드 1)
+import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -30,6 +34,37 @@ ARCADE_TS = ROOT / "shared" / "arcade.ts"
 GAME_TYPES_TS = ROOT / "server" / "src" / "game" / "common" / "types.ts"
 GAME_CONSTANTS_TS = ROOT / "server" / "src" / "game" / "common" / "constants.ts"
 
+SERVER_DIR = ROOT / "server"
+
+# shared/wireSpecs.ts 의 정의를 {방: {방향: {type: [필드 경로]}}} 로 출력 (envelope 의 type·ts 는 빼고 payload 안쪽만)
+WIRE_DUMP_SCRIPT = """
+import { WIRE_ROOMS } from "@shared";
+function collect(field, prefix, out, top) {
+    if (typeof field === "string") return;
+    if (field.kind === "optional") return collect(field.field, prefix, out, false);
+    if (field.kind === "array" || field.kind === "map") return collect(field.item, prefix, out, false);
+    for (const [key, value] of Object.entries(field.fields)) {
+        if (top && (key === "type" || key === "ts")) continue;
+        if (top && key === "payload") { collect(value, "", out, false); continue; }
+        out.push(prefix + key);
+        collect(value, prefix + key + ".", out, false);
+    }
+}
+const result = {};
+for (const [room, spec] of Object.entries(WIRE_ROOMS)) {
+    result[room] = {};
+    for (const direction of ["c2s", "s2c", "res"]) {
+        result[room][direction] = {};
+        for (const [type, object] of Object.entries(spec[direction])) {
+            const out = [];
+            collect(object, "", out, room !== "park");
+            result[room][direction][type] = out;
+        }
+    }
+}
+console.log(JSON.stringify(result));
+"""
+
 # 문서의 type 칸에 쓰지만 메시지 상수가 아닌 항목 (Colyseus 기본 동작)
 DOC_ONLY_TYPES = {'joinOrCreate("park")', "(입장 성공)", "room.leave()", "(연결 종료)"}
 
@@ -39,15 +74,22 @@ CONSTANT_CHECKS = [
     (MESSAGES_TS, r"MOVE_RULE = \{.*?RUN_SPEED:\s*([\d.]+)", "메시지", "G9", "MOVE_RULE.RUN_SPEED"),
     (MESSAGES_TS, r"MOVE_RULE = \{.*?SPEED_TOLERANCE:\s*([\d.]+)", "메시지", "G9", "MOVE_RULE.SPEED_TOLERANCE"),
     (MESSAGES_TS, r"MOVE_RULE = \{.*?SEND_RATE:\s*([\d.]+)", "메시지", "G9", "MOVE_RULE.SEND_RATE"),
+    (MESSAGES_TS, r"MOVE_PATH_RULE = \{.*?MAX_POINTS:\s*([\d.]+)", "메시지", "F11", "MOVE_PATH_RULE.MAX_POINTS"),
     (MESSAGES_TS, r"ROOM_MAX_CLIENTS = ([\d.]+)", "메시지", "G3", "ROOM_MAX_CLIENTS"),
     (PARK_ROOM_TS, r"JOIN_REJECT_CODE = ([\d.]+)", "메시지", "G4", "JOIN_REJECT_CODE"),
-    (PARK_ROOM_TS, r"REQUEST_REJECT_CODE = ([\d.]+)", "메시지", "G12", "REQUEST_REJECT_CODE"),
-    (PARK_ROOM_TS, r"EXIT_SCATTER_RADIUS = ([\d.]+)", "메시지", "G14", "EXIT_SCATTER_RADIUS"),
-    (PARK_ROOM_TS, r"MAX_MESSAGES_PER_SECOND = ([\d.]+)", "메시지", "G29", "MAX_MESSAGES_PER_SECOND"),
-    (PARK_ROOM_TS, r"RECONNECT_SECONDS = ([\d.]+)", "메시지", "G29", "RECONNECT_SECONDS"),
+    (PARK_ROOM_TS, r"REQUEST_REJECT_CODE = ([\d.]+)", "메시지", "G13", "REQUEST_REJECT_CODE"),
+    (PARK_ROOM_TS, r"EXIT_SCATTER_RADIUS = ([\d.]+)", "메시지", "G15", "EXIT_SCATTER_RADIUS"),
+    (PARK_ROOM_TS, r"MAX_MESSAGES_PER_SECOND = ([\d.]+)", "메시지", "G30", "MAX_MESSAGES_PER_SECOND"),
+    (PARK_ROOM_TS, r"RECONNECT_SECONDS = ([\d.]+)", "메시지", "G30", "RECONNECT_SECONDS"),
     (PARK_ROOM_TS, r"PATCH_INTERVAL_MS = ([\d.]+)", "상태 동기화", "G3", "PATCH_INTERVAL_MS"),
-    (RIDES_TS, r"RIDE_GATE_DISTANCE = ([\d.]+)", "메시지", "G11", "RIDE_GATE_DISTANCE"),
-    (RIDES_TS, r"RIDE_NEAR_MARGIN = ([\d.]+)", "메시지", "G11", "RIDE_NEAR_MARGIN"),
+    (MESSAGES_TS, r"AOI_RULE = \{.*?NEAR_RADIUS:\s*([\d.]+)", "상태 동기화", "G3", "AOI_RULE.NEAR_RADIUS"),
+    (MESSAGES_TS, r"AOI_RULE = \{.*?MID_RADIUS:\s*([\d.]+)", "상태 동기화", "G3", "AOI_RULE.MID_RADIUS"),
+    (MESSAGES_TS, r"AOI_RULE = \{.*?LEAVE_MARGIN:\s*([\d.]+)", "상태 동기화", "G3", "AOI_RULE.LEAVE_MARGIN"),
+    (MESSAGES_TS, r"AOI_RULE = \{.*?MID_RATE:\s*([\d.]+)", "상태 동기화", "G3", "AOI_RULE.MID_RATE"),
+    (MESSAGES_TS, r"AOI_RULE = \{.*?UPDATE_RATE:\s*([\d.]+)", "상태 동기화", "G3", "AOI_RULE.UPDATE_RATE"),
+    (MESSAGES_TS, r"AOI_RULE = \{.*?FAR_RATE:\s*([\d.]+)", "상태 동기화", "G3", "AOI_RULE.FAR_RATE"),
+    (RIDES_TS, r"RIDE_GATE_DISTANCE = ([\d.]+)", "메시지", "G12", "RIDE_GATE_DISTANCE"),
+    (RIDES_TS, r"RIDE_NEAR_MARGIN = ([\d.]+)", "메시지", "G12", "RIDE_NEAR_MARGIN"),
     (ZONES_TS, r"SPAWN_RADIUS = ([\d.]+)", "상태 동기화", "G4", "SPAWN_RADIUS"),
     (ZONES_TS, r"SPAWN_POINT = \{.*?z:\s*([\d.]+)", "상태 동기화", "G4", "SPAWN_POINT.z"),
     (CRAZY_BUMP_TS, r"ARENA_WIDTH:\s*([\d.]+)", "상태 동기화", "G12", "CRAZY_BUMP.ARENA_WIDTH"),
@@ -59,25 +101,25 @@ CONSTANT_CHECKS = [
     (CRAZY_BUMP_TS, r"TURN_RATE:\s*([\d.]+)", "상태 동기화", "G12", "CRAZY_BUMP.TURN_RATE"),
     (CRAZY_BUMP_TS, r"RESTITUTION:\s*([\d.]+)", "상태 동기화", "G12", "CRAZY_BUMP.RESTITUTION"),
     (CRAZY_BUMP_TS, r"SIMULATION_RATE:\s*([\d.]+)", "상태 동기화", "G12", "CRAZY_BUMP.SIMULATION_RATE"),
-    (CRAZY_BUMP_TS, r"HIT_MIN_SPEED:\s*([\d.]+)", "메시지", "G24", "CRAZY_BUMP.HIT_MIN_SPEED"),
-    (CRAZY_BUMP_TS, r"HIT_COOLDOWN:\s*([\d.]+)", "메시지", "G24", "CRAZY_BUMP.HIT_COOLDOWN"),
-    (CRAZY_BUMP_TS, r"INPUT_RATE:\s*([\d.]+)", "메시지", "G23", "CRAZY_BUMP.INPUT_RATE"),
-    (CRAZY_BUMP_TS, r"INPUT_TIMEOUT:\s*([\d.]+)", "메시지", "G23", "CRAZY_BUMP.INPUT_TIMEOUT"),
-    (SNACK_TS, r"COTTON_CANDY_CART = \{ x:\s*([\d.]+)", "메시지", "G17", "COTTON_CANDY_CART.x"),
-    (SNACK_TS, r"COTTON_CANDY_CART = \{.*?z:\s*([\d.]+)", "메시지", "G17", "COTTON_CANDY_CART.z"),
-    (SNACK_TS, r"CART_COUNTER_DISTANCE = ([\d.]+)", "메시지", "G17", "CART_COUNTER_DISTANCE"),
-    (SNACK_TS, r"CART_NEAR_RADIUS = ([\d.]+)", "메시지", "G17", "CART_NEAR_RADIUS"),
-    (SNACK_TS, r"COTTON_CANDY_SECONDS = ([\d.]+)", "메시지", "G18", "COTTON_CANDY_SECONDS"),
-    (SNACK_TS, r"CHURROS_CART = \{ x:\s*-?([\d.]+)", "메시지", "G19", "CHURROS_CART.x"),
-    (SNACK_TS, r"CHURROS_CART = \{.*?z:\s*-?([\d.]+)", "메시지", "G19", "CHURROS_CART.z"),
-    (SNACK_TS, r"CHURROS_SECONDS = ([\d.]+)", "메시지", "G20", "CHURROS_SECONDS"),
-    (HEADBAND_TS, r"HEADBAND_SHOP = \{ x:\s*([\d.]+)", "메시지", "G21", "HEADBAND_SHOP.x"),
-    (HEADBAND_TS, r"HEADBAND_SHOP = \{.*?z:\s*-?([\d.]+)", "메시지", "G21", "HEADBAND_SHOP.z"),
-    (HEADBAND_TS, r"SHOP_COUNTER_DISTANCE = ([\d.]+)", "메시지", "G21", "SHOP_COUNTER_DISTANCE"),
-    (HEADBAND_TS, r"SHOP_NEAR_RADIUS = ([\d.]+)", "메시지", "G21", "SHOP_NEAR_RADIUS"),
-    (CHAT_TS, r"MAX_LENGTH:\s*([\d.]+)", "메시지", "F25", "CHAT_RULE.MAX_LENGTH"),
-    (CHAT_TS, r"MIN_INTERVAL_MS:\s*([\d.]+)", "메시지", "G25", "CHAT_RULE.MIN_INTERVAL_MS"),
-    (CHAT_TS, r"SHOW_SECONDS:\s*([\d.]+)", "메시지", "G26", "CHAT_RULE.SHOW_SECONDS"),
+    (CRAZY_BUMP_TS, r"HIT_MIN_SPEED:\s*([\d.]+)", "메시지", "G25", "CRAZY_BUMP.HIT_MIN_SPEED"),
+    (CRAZY_BUMP_TS, r"HIT_COOLDOWN:\s*([\d.]+)", "메시지", "G25", "CRAZY_BUMP.HIT_COOLDOWN"),
+    (CRAZY_BUMP_TS, r"INPUT_RATE:\s*([\d.]+)", "메시지", "G24", "CRAZY_BUMP.INPUT_RATE"),
+    (CRAZY_BUMP_TS, r"INPUT_TIMEOUT:\s*([\d.]+)", "메시지", "G24", "CRAZY_BUMP.INPUT_TIMEOUT"),
+    (SNACK_TS, r"COTTON_CANDY_CART = \{ x:\s*([\d.]+)", "메시지", "G18", "COTTON_CANDY_CART.x"),
+    (SNACK_TS, r"COTTON_CANDY_CART = \{.*?z:\s*([\d.]+)", "메시지", "G18", "COTTON_CANDY_CART.z"),
+    (SNACK_TS, r"CART_COUNTER_DISTANCE = ([\d.]+)", "메시지", "G18", "CART_COUNTER_DISTANCE"),
+    (SNACK_TS, r"CART_NEAR_RADIUS = ([\d.]+)", "메시지", "G18", "CART_NEAR_RADIUS"),
+    (SNACK_TS, r"COTTON_CANDY_SECONDS = ([\d.]+)", "메시지", "G19", "COTTON_CANDY_SECONDS"),
+    (SNACK_TS, r"CHURROS_CART = \{ x:\s*-?([\d.]+)", "메시지", "G20", "CHURROS_CART.x"),
+    (SNACK_TS, r"CHURROS_CART = \{.*?z:\s*-?([\d.]+)", "메시지", "G20", "CHURROS_CART.z"),
+    (SNACK_TS, r"CHURROS_SECONDS = ([\d.]+)", "메시지", "G21", "CHURROS_SECONDS"),
+    (HEADBAND_TS, r"HEADBAND_SHOP = \{ x:\s*([\d.]+)", "메시지", "G22", "HEADBAND_SHOP.x"),
+    (HEADBAND_TS, r"HEADBAND_SHOP = \{.*?z:\s*-?([\d.]+)", "메시지", "G22", "HEADBAND_SHOP.z"),
+    (HEADBAND_TS, r"SHOP_COUNTER_DISTANCE = ([\d.]+)", "메시지", "G22", "SHOP_COUNTER_DISTANCE"),
+    (HEADBAND_TS, r"SHOP_NEAR_RADIUS = ([\d.]+)", "메시지", "G22", "SHOP_NEAR_RADIUS"),
+    (CHAT_TS, r"MAX_LENGTH:\s*([\d.]+)", "메시지", "F26", "CHAT_RULE.MAX_LENGTH"),
+    (CHAT_TS, r"MIN_INTERVAL_MS:\s*([\d.]+)", "메시지", "G26", "CHAT_RULE.MIN_INTERVAL_MS"),
+    (CHAT_TS, r"SHOW_SECONDS:\s*([\d.]+)", "메시지", "G27", "CHAT_RULE.SHOW_SECONDS"),
     (ARCADE_TS, r"ARCADE_VIEW_POINT = \{ x:\s*([\d.]+)", "상태 동기화", "G14", "ARCADE_VIEW_POINT.x"),
     (ARCADE_TS, r"ARCADE_VIEW_POINT = \{.*?z:\s*([\d.]+)", "상태 동기화", "G14", "ARCADE_VIEW_POINT.z"),
     (ARCADE_TS, r"ARCADE_FORWARD_DISTANCE = ([\d.]+)", "상태 동기화", "G14", "ARCADE_FORWARD_DISTANCE"),
@@ -171,7 +213,7 @@ def checkInterfaces(workbook, interfaces: dict[str, list[str]]) -> list[str]:
 
 def checkRides(workbook, rides: list[dict]) -> list[str]:
     problems = []
-    ride_id_list = str(workbook["메시지"]["F11"].value or "")
+    ride_id_list = str(workbook["메시지"]["F12"].value or "")
     for ride in rides:
         if not re.search(rf"\b{ride['id']}\b", ride_id_list):
             problems.append(f"[메시지] F11 ride_id 목록에 {ride['id']} 가 없음")
@@ -261,6 +303,53 @@ def checkGameSheet(workbook) -> list[str]:
     return problems
 
 
+def readWireSpecs() -> dict:
+    completed = subprocess.run(
+        ["node", "--import", "tsx", "--input-type=module", "-e", WIRE_DUMP_SCRIPT],
+        cwd=SERVER_DIR, capture_output=True, text=True, encoding="utf-8",
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(f"shared/wireSpecs.ts 읽기 실패:\n{completed.stderr}")
+    return json.loads(completed.stdout)
+
+
+# 문서 행 → (구역, S→C type, S→C payload, C→S type, C→S payload) — game 시트는 A칸 "[이름 rps]" 로 게임 구역을 나눔
+def docRows(sheet) -> list[tuple[str, str, str, str, str]]:
+    rows = []
+    section = "공통"
+    for row in sheet.iter_rows(min_row=3, max_col=6, values_only=True):
+        title = str(row[0] or "")
+        if title:
+            match = re.search(r"\[(?:[^\]]* )?([a-z]+)\]", title)
+            section = "공통" if "공통" in title or match is None else match.group(1)
+        rows.append((section, str(row[1] or ""), str(row[2] or ""), str(row[4] or ""), str(row[5] or "")))
+    return rows
+
+
+# Schema 정의의 type·필드가 문서에 모두 있는지 (park → '메시지', game_<게임> → 'game' 의 공통·그 게임 구역)
+def checkWireSpecs(workbook, wire: dict) -> list[str]:
+    problems = []
+    for room, directions in wire.items():
+        is_park = room == "park"
+        rows = docRows(workbook["메시지" if is_park else "game"])
+        sections = None if is_park else {"공통", room.removeprefix("game_")}
+        for direction, types in directions.items():
+            server_side = direction in ("s2c", "res")
+            for message_type, fields in types.items():
+                texts = [(s2c_payload if server_side else c2s_payload)
+                         for section, s2c_type, s2c_payload, c2s_type, c2s_payload in rows
+                         if (s2c_type if server_side else c2s_type) == message_type and (sections is None or section in sections)]
+                if not texts:
+                    problems.append(f"[wire] {room} {direction} {message_type}: 문서에 type 이 없음")
+                    continue
+                text = "\n".join(texts)
+                for field in fields:
+                    leaf = field.split(".")[-1]
+                    if not re.search(rf"(?<![A-Za-z_]){re.escape(leaf)}(?![A-Za-z_0-9])", text):
+                        problems.append(f"[wire] {room} {direction} {message_type}: 문서 payload 에 없는 필드 {field}")
+    return problems
+
+
 def main() -> int:
     messages_source = MESSAGES_TS.read_text(encoding="utf-8")
     code_types = readConstObject(messages_source, "CLIENT_MESSAGE") | readConstObject(messages_source, "SERVER_MESSAGE")
@@ -269,6 +358,7 @@ def main() -> int:
     schema_fields = readSchemaFields(SCHEMA_TS.read_text(encoding="utf-8"))
     interfaces = readInterfaceFields(messages_source)
     rides = readRides(RIDES_TS.read_text(encoding="utf-8"))
+    wire = readWireSpecs()
 
     workbook = openpyxl.load_workbook(DOC_PATH, read_only=True)
     doc_types = set(sheetValues(workbook["메시지"], "BE")) - DOC_ONLY_TYPES
@@ -292,12 +382,14 @@ def main() -> int:
     problems += checkConstants(workbook)
     problems += checkErrorTexts(workbook, error_entries)
     problems += checkGameSheet(workbook)
+    problems += checkWireSpecs(workbook, wire)
     # 읽기 전용으로 연 파일을 닫음 (Windows 에서 열어 둔 채면 엑셀 저장·삭제가 막힘)
     workbook.close()
 
     field_count = sum(len(fields) for fields in interfaces.values())
+    wire_count = sum(len(types) for directions in wire.values() for types in directions.values())
     print(f"메시지 type {len(code_types)}개, 오류 코드 {len(code_errors)}개, 스키마 필드 {len(schema_fields)}개, "
-          f"payload 필드 {field_count}개, 기구 {len(rides)}종, 상수 {len(CONSTANT_CHECKS) + 1}개, 오류 문구 점검")
+          f"payload 필드 {field_count}개, 기구 {len(rides)}종, 상수 {len(CONSTANT_CHECKS) + 1}개, Schema 메시지 {wire_count}개, 오류 문구 점검")
     if problems:
         print("\n".join(problems))
         print(f"불일치 {len(problems)}건 — 통신 문서를 갱신해 주세요: {DOC_PATH}")

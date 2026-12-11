@@ -451,7 +451,8 @@ GROUNDED = ("walk", "run")
 
 
 # 후처리·내보내기 함수 (groundFeet·strideOf·exportGame) — 같은 폴더의 humanoid_export.py
-SCRIPT_DIR = G.get("SCRIPT_DIR", r"D:\work\study\playground_vibe\scripts")
+# 기준 폴더: 전역 SCRIPT_DIR 이 있으면 그것, 없으면 이 파일 위치 (exec 로 부를 때 전역에 "__file__" 을 넘겨야 함)
+SCRIPT_DIR = G.get("SCRIPT_DIR") or os.path.dirname(os.path.abspath(__file__))
 exec(open(os.path.join(SCRIPT_DIR, "humanoid_export.py"), encoding="utf-8").read(), G)
 
 

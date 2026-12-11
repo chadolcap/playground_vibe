@@ -180,6 +180,8 @@ export async function startPlaySession(world: ParkWorld, room: Room, ui_layer: H
     const stop_correction = room.onMessage(SERVER_MESSAGE.MOVE_CORRECTION, (correction: MoveCorrection) => {
         avatar.root.position.set(correction.x, 0, correction.z);
         position_sender.resetTo(correction.x, correction.z);
+        // 클릭 이동 경로가 거부된 경우 — 서버에는 경로가 없으므로 자동 걷기도 멈춤
+        local_player.clearDestination();
     });
 
     // 클릭(탭)한 곳까지 자동 이동 (한 번 = 걷기, 두 번 = 달리기 — PC·모바일 공통) — 탑승 중에는 무시

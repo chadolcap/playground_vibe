@@ -5,7 +5,8 @@
 import bpy, bmesh, math, os
 import numpy as np
 
-SRC = globals().get("SRC", r"D:\work\study\playground_vibe\image\제작\캐릭터\man_1")
+# SRC 기본값은 이 파일 위치(scripts) 기준 ../image/제작/캐릭터/man_1 — SRC 를 넘기지 않으면 전역에 "__file__" 이 필요
+SRC = globals().get("SRC") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "image", "제작", "캐릭터", "man_1")
 NAME = globals().get("NAME", "man_1")
 OUT = SRC + "_3d"
 HEIGHT = 1.0          # 캐릭터 전체 높이(Blender 단위)
